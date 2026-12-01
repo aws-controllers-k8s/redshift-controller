@@ -8,3 +8,4 @@
 		setObservedSpecFields(ko, observed)
 	}
 	keepEquivalentKMSKeyIDs(&ko.Spec, &r.ko.Spec)
+	keepEquivalentMaintenanceWindow(&ko.Spec, &r.ko.Spec)

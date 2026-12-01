@@ -26,6 +26,7 @@ import (
 
 	ackv1alpha1 "github.com/aws-controllers-k8s/runtime/apis/core/v1alpha1"
 	ackcompare "github.com/aws-controllers-k8s/runtime/pkg/compare"
+	ackcondition "github.com/aws-controllers-k8s/runtime/pkg/condition"
 	ackerr "github.com/aws-controllers-k8s/runtime/pkg/errors"
 	ackmetrics "github.com/aws-controllers-k8s/runtime/pkg/metrics"
 	ackrequeue "github.com/aws-controllers-k8s/runtime/pkg/requeue"
@@ -33,6 +34,7 @@ import (
 	svcsdk "github.com/aws/aws-sdk-go-v2/service/redshift"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/redshift/types"
 	smithy "github.com/aws/smithy-go"
+	corev1 "k8s.io/api/core/v1"
 
 	svcapitypes "github.com/aws-controllers-k8s/redshift-controller/apis/v1alpha1"
 )
@@ -58,7 +60,9 @@ func deltaWith(paths ...string) *ackcompare.Delta {
 // response per Action.
 type fakeTransport struct {
 	responses map[string]string
-	calls     []url.Values
+	// statuses overrides the HTTP status for an Action (default 200).
+	statuses map[string]int
+	calls    []url.Values
 }
 
 func (f *fakeTransport) Do(req *http.Request) (*http.Response, error) {
@@ -66,8 +70,12 @@ func (f *fakeTransport) Do(req *http.Request) (*http.Response, error) {
 	form, _ := url.ParseQuery(string(body))
 	f.calls = append(f.calls, form)
 	xml := f.responses[form.Get("Action")]
+	code := 200
+	if c, ok := f.statuses[form.Get("Action")]; ok {
+		code = c
+	}
 	return &http.Response{
-		StatusCode: 200,
+		StatusCode: code,
 		Header:     http.Header{"Content-Type": []string{"text/xml"}},
 		Body:       io.NopCloser(strings.NewReader(xml)),
 		Request:    req,
@@ -167,10 +175,24 @@ func TestSetObservedSpecFields(t *testing.T) {
 		}
 	})
 
-	t.Run("undeclared fields stay nil", func(t *testing.T) {
+	t.Run("port, parameter group and type are filled when undeclared", func(t *testing.T) {
 		ko := newCluster(nil)
 		setObservedSpecFields(ko, observed)
-		want := newCluster(nil)
+		s := ko.Spec
+		if aws.ToString(s.ClusterParameterGroupName) != "pg" || aws.ToInt64(s.Port) != 5439 ||
+			aws.ToString(s.Type) != "single-node" {
+			t.Fatalf("late-initialized fields not filled: %+v", s)
+		}
+	})
+
+	t.Run("other undeclared fields stay nil", func(t *testing.T) {
+		ko := newCluster(nil)
+		setObservedSpecFields(ko, observed)
+		want := newCluster(func(c *svcapitypes.Cluster) {
+			c.Spec.ClusterParameterGroupName = aws.String("pg")
+			c.Spec.Port = aws.Int64(5439)
+			c.Spec.Type = aws.String("single-node")
+		})
 		if !reflect.DeepEqual(ko.Spec, want.Spec) {
 			t.Fatalf("spec changed for undeclared fields: %+v", ko.Spec)
 		}
@@ -397,6 +419,52 @@ func TestApplyResizeCoupling(t *testing.T) {
 			wantNode:  aws.String("ra3.large"),
 			wantCount: aws.Int32(1),
 			wantType:  aws.String("multi-node"),
+			wantFired: true,
+		},
+		{
+			name: "only NumberOfNodes edited: stale late-initialized Type is derived from the new count",
+			latest: func(c *svcapitypes.Cluster) {
+				c.Spec.NodeType = aws.String("ra3.large")
+				c.Spec.NumberOfNodes = aws.Int64(1)
+				c.Spec.Type = aws.String("single-node")
+			},
+			desired: func(c *svcapitypes.Cluster) {
+				c.Spec.NumberOfNodes = aws.Int64(3)
+				c.Spec.Type = aws.String("single-node")
+			},
+			delta:     []string{"Spec.NumberOfNodes"},
+			wantNode:  aws.String("ra3.large"),
+			wantCount: aws.Int32(3),
+			wantType:  aws.String("multi-node"),
+			wantFired: true,
+		},
+		{
+			name: "Type and NumberOfNodes both edited: declared Type is sent as written",
+			latest: func(c *svcapitypes.Cluster) {
+				c.Spec.NodeType = aws.String("ra3.large")
+				c.Spec.NumberOfNodes = aws.Int64(1)
+				c.Spec.Type = aws.String("single-node")
+			},
+			desired: func(c *svcapitypes.Cluster) {
+				c.Spec.NumberOfNodes = aws.Int64(3)
+				c.Spec.Type = aws.String("multi-node")
+			},
+			delta:     []string{"Spec.NumberOfNodes", "Spec.Type"},
+			wantNode:  aws.String("ra3.large"),
+			wantCount: aws.Int32(3),
+			wantType:  aws.String("multi-node"),
+			wantFired: true,
+		},
+		{
+			name: "NumberOfNodes edited without a Type sends no Type",
+			latest: func(c *svcapitypes.Cluster) {
+				c.Spec.NodeType = aws.String("ra3.large")
+				c.Spec.NumberOfNodes = aws.Int64(2)
+			},
+			desired:   func(c *svcapitypes.Cluster) { c.Spec.NumberOfNodes = aws.Int64(4) },
+			delta:     []string{"Spec.NumberOfNodes"},
+			wantNode:  aws.String("ra3.large"),
+			wantCount: aws.Int32(4),
 			wantFired: true,
 		},
 		{
@@ -772,4 +840,159 @@ func TestSyncTags(t *testing.T) {
 			t.Fatal("expected error")
 		}
 	})
+}
+
+func TestKeepEquivalentMaintenanceWindow(t *testing.T) {
+	const declared = "Sun:09:00-Sun:09:30"
+	const stored = "sun:09:00-sun:09:30"
+	for _, tc := range []struct {
+		name            string
+		latest, desired *string
+		want            *string
+	}{
+		{"AWS lower-cases the declared window", aws.String(stored), aws.String(declared), aws.String(declared)},
+		{"same value stays", aws.String(declared), aws.String(declared), aws.String(declared)},
+		{"a different window is a real change", aws.String("mon:09:00-mon:09:30"), aws.String(declared), aws.String("mon:09:00-mon:09:30")},
+		{"undeclared keeps the observed window", aws.String(stored), nil, aws.String(stored)},
+		{"unset in AWS stays unset", nil, aws.String(declared), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			latest := svcapitypes.ClusterSpec{PreferredMaintenanceWindow: tc.latest}
+			desired := svcapitypes.ClusterSpec{PreferredMaintenanceWindow: tc.desired}
+			keepEquivalentMaintenanceWindow(&latest, &desired)
+			if !reflect.DeepEqual(latest.PreferredMaintenanceWindow, tc.want) {
+				t.Errorf("got %q, want %q", aws.ToString(latest.PreferredMaintenanceWindow), aws.ToString(tc.want))
+			}
+		})
+	}
+}
+
+func TestClusterTypeForNodes(t *testing.T) {
+	for n, want := range map[int64]string{1: "single-node", 2: "multi-node", 16: "multi-node"} {
+		if got := aws.ToString(clusterTypeForNodes(n)); got != want {
+			t.Errorf("clusterTypeForNodes(%d) = %q, want %q", n, got, want)
+		}
+	}
+	for _, n := range []int64{0, -1} {
+		if clusterTypeForNodes(n) != nil {
+			t.Errorf("clusterTypeForNodes(%d) must be nil", n)
+		}
+	}
+}
+
+func TestClusterDeleting(t *testing.T) {
+	status := func(s *string) *resource {
+		return resourceOf(newCluster(func(c *svcapitypes.Cluster) { c.Status.Status = s }))
+	}
+	for s, want := range map[string]bool{
+		"deleting": true, "final-snapshot": true, "available": false, "creating": false, "modifying": false,
+	} {
+		if got := clusterDeleting(status(aws.String(s))); got != want {
+			t.Errorf("clusterDeleting(%q) = %v, want %v", s, got, want)
+		}
+	}
+	if clusterDeleting(status(nil)) {
+		t.Error("nil status is not deleting")
+	}
+}
+
+const deleteClusterResponse = `<Cluster><ClusterIdentifier>my-cluster</ClusterIdentifier><ClusterStatus>deleting</ClusterStatus></Cluster>`
+
+func deletableCluster(status *string) *resource {
+	return resourceOf(newCluster(func(c *svcapitypes.Cluster) {
+		c.Status.Status = status
+		c.Annotations = map[string]string{AnnotationSkipFinalSnapshot: "true"}
+	}))
+}
+
+// An accepted DeleteCluster must keep the finalizer: the call returns a
+// requeue and the resource marked not synced, never a nil error.
+func TestSDKDeleteKeepsFinalizerUntilClusterIsGone(t *testing.T) {
+	rm, ft := newFakeManager(map[string]string{"DeleteCluster": responseXML("DeleteCluster", deleteClusterResponse)})
+	latest, err := rm.sdkDelete(context.Background(), deletableCluster(aws.String("available")))
+	if !isRequeue(err) {
+		t.Fatalf("err = %v, want a requeue", err)
+	}
+	if got := ft.actions(); !reflect.DeepEqual(got, []string{"DeleteCluster"}) {
+		t.Fatalf("calls: %v", got)
+	}
+	if latest == nil {
+		t.Fatal("latest must be returned so the runtime persists the condition")
+	}
+	synced := ackcondition.Synced(latest)
+	if synced == nil || synced.Status != corev1.ConditionFalse {
+		t.Fatalf("Synced condition = %+v, want False", synced)
+	}
+}
+
+// A cluster already shutting down is not deleted again, only waited on.
+func TestSDKDeleteWhileDeletingDoesNotCallDeleteCluster(t *testing.T) {
+	for _, s := range []string{"deleting", "final-snapshot"} {
+		rm, ft := newFakeManager(map[string]string{})
+		_, err := rm.sdkDelete(context.Background(), deletableCluster(aws.String(s)))
+		if !isRequeue(err) {
+			t.Fatalf("status %s: err = %v, want a requeue", s, err)
+		}
+		if len(ft.calls) != 0 {
+			t.Fatalf("status %s: unexpected AWS calls %v", s, ft.actions())
+		}
+	}
+}
+
+func TestSDKCreateKeepsDeclaredMaintenanceWindow(t *testing.T) {
+	rm, _ := newFakeManager(map[string]string{
+		"CreateCluster": responseXML("CreateCluster",
+			`<Cluster><ClusterIdentifier>my-cluster</ClusterIdentifier><PreferredMaintenanceWindow>sun:09:00-sun:09:30</PreferredMaintenanceWindow></Cluster>`),
+	})
+	desired := newCluster(func(c *svcapitypes.Cluster) {
+		c.Spec.NodeType = aws.String("ra3.large")
+		c.Spec.MasterUsername = aws.String("admin")
+		c.Spec.PreferredMaintenanceWindow = aws.String("Sun:09:00-Sun:09:30")
+	})
+	created, err := rm.sdkCreate(context.Background(), resourceOf(desired))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(created.ko.Spec.PreferredMaintenanceWindow); got != "Sun:09:00-Sun:09:30" {
+		t.Errorf("spec.preferredMaintenanceWindow = %q, want the declared form", got)
+	}
+}
+
+// A failed DeleteCluster must still surface its error, not the wait-for-delete
+// requeue.
+func TestSDKDeleteErrorIsNotMaskedByWait(t *testing.T) {
+	rm, ft := newFakeManager(map[string]string{
+		"DeleteCluster": `<ErrorResponse xmlns="http://redshift.amazonaws.com/doc/2012-12-01/"><Error><Type>Sender</Type>` +
+			`<Code>InvalidClusterState</Code><Message>cluster is modifying</Message></Error><RequestId>r</RequestId></ErrorResponse>`,
+	})
+	ft.statuses = map[string]int{"DeleteCluster": 400}
+	latest, err := rm.sdkDelete(context.Background(), deletableCluster(aws.String("available")))
+	if err == nil || isRequeue(err) {
+		t.Fatalf("err = %v, want the InvalidClusterState error", err)
+	}
+	if awsErr, ok := ackerr.AWSError(err); !ok || awsErr.ErrorCode() != "InvalidClusterState" {
+		t.Fatalf("err = %v, want code InvalidClusterState", err)
+	}
+	if latest != nil {
+		t.Fatal("latest must stay nil on a failed delete")
+	}
+}
+
+func TestSDKFindKeepsDeclaredMaintenanceWindow(t *testing.T) {
+	rm, _ := newFakeManager(map[string]string{
+		"DescribeClusters": responseXML("DescribeClusters", `<Clusters><Cluster>`+
+			`<ClusterIdentifier>my-cluster</ClusterIdentifier><ClusterStatus>available</ClusterStatus>`+
+			`<PreferredMaintenanceWindow>sun:09:00-sun:09:30</PreferredMaintenanceWindow>`+
+			`</Cluster></Clusters>`),
+	})
+	desired := newCluster(func(c *svcapitypes.Cluster) {
+		c.Spec.PreferredMaintenanceWindow = aws.String("Sun:09:00-Sun:09:30")
+	})
+	found, err := rm.sdkFind(context.Background(), resourceOf(desired))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(found.ko.Spec.PreferredMaintenanceWindow); got != "Sun:09:00-Sun:09:30" {
+		t.Errorf("spec.preferredMaintenanceWindow = %q, want the declared form", got)
+	}
 }

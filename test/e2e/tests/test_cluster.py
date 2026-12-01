@@ -25,10 +25,13 @@ UPDATE_PERIOD_LENGTH = 10
 
 DELETE_WAIT_PERIODS = 12
 DELETE_PERIOD_LENGTH = 10
-# The finalizer is removed once DeleteCluster is accepted; the cluster then
-# spends a few more minutes in "deleting".
-AWS_DELETE_WAITER_DELAY = 30
-AWS_DELETE_WAITER_ATTEMPTS = 60
+# The cluster CR keeps its finalizer until DescribeClusters reports the cluster
+# gone, which takes minutes after DeleteCluster is accepted (up to 20 minutes
+# here, the same budget the earlier AWS waiter had).
+CLUSTER_DELETE_WAIT_PERIODS = 120
+CLUSTER_DELETE_PERIOD_LENGTH = 10
+
+DECLARED_MAINTENANCE_WINDOW = "Sun:09:00-Sun:09:30"
 
 
 @pytest.fixture(scope="module")
@@ -98,23 +101,13 @@ def cluster(redshift_client, subnet_group, password_secret):
 
     yield ref, cr, name, subnet_group_name
 
-    # Teardown order matters: the subnet group cannot be deleted while the
-    # cluster still exists, so wait for AWS before the dependent fixtures run.
+    # The subnet group cannot be deleted while the cluster exists. The CR keeps
+    # its finalizer until the cluster is gone, so waiting for the CR is enough.
     if k8s.get_resource_exists(ref):
-        k8s.delete_custom_resource(ref, DELETE_WAIT_PERIODS, DELETE_PERIOD_LENGTH)
-    wait_for_aws_cluster_deleted(redshift_client, name)
-
-
-def wait_for_aws_cluster_deleted(redshift_client, name):
-    # Safe here: DeleteCluster was already accepted, so the cluster is
-    # "deleting" and not "available" (which the waiter treats as a failure).
-    redshift_client.get_waiter("cluster_deleted").wait(
-        ClusterIdentifier=name,
-        WaiterConfig={
-            "Delay": AWS_DELETE_WAITER_DELAY,
-            "MaxAttempts": AWS_DELETE_WAITER_ATTEMPTS,
-        },
-    )
+        _, deleted = k8s.delete_custom_resource(
+            ref, CLUSTER_DELETE_WAIT_PERIODS, CLUSTER_DELETE_PERIOD_LENGTH,
+        )
+        assert deleted
 
 
 def patch_and_wait_for_sync(ref, updates):
@@ -181,12 +174,27 @@ class TestCluster:
             time.sleep(10)
         assert cr["spec"].get("availabilityZone") == aws_cluster["AvailabilityZone"]
 
+        # Port, parameter group and type have AWS defaults and are
+        # late-initialized from Describe even though the manifest omits them
+        # (type is declared; the other two are not).
+        assert aws_cluster["Endpoint"]["Port"] == cr["spec"]["port"]
+        assert cr["spec"]["clusterParameterGroupName"] == (
+            aws_cluster["ClusterParameterGroups"][0]["ParameterGroupName"]
+        )
+        assert cr["spec"]["type"] == "single-node"
+        # AWS stores the maintenance window in lower case; the declared form is kept.
+        assert aws_cluster["PreferredMaintenanceWindow"] == DECLARED_MAINTENANCE_WINDOW.lower()
+        assert cr["spec"]["preferredMaintenanceWindow"] == DECLARED_MAINTENANCE_WINDOW
+
         # --- Update: retention period ---
         patch_and_wait_for_sync(ref, {"spec": {"automatedSnapshotRetentionPeriod": 2}})
         aws_cluster = describe_cluster(redshift_client, name)
         assert aws_cluster["AutomatedSnapshotRetentionPeriod"] == 2
         cr = k8s.get_resource(ref)
         assert cr["spec"]["automatedSnapshotRetentionPeriod"] == 2
+        # The reconcile after this update re-read the cluster: the declared
+        # maintenance window must not have been replaced by the lower-case form.
+        assert cr["spec"]["preferredMaintenanceWindow"] == DECLARED_MAINTENANCE_WINDOW
 
         # --- Update: change tags ---
         patch_and_wait_for_sync(ref, {
@@ -216,9 +224,12 @@ class TestCluster:
 
         # --- Delete ---
         # The skip-final-snapshot annotation is set in the resource template.
-        _, deleted = k8s.delete_custom_resource(ref, DELETE_WAIT_PERIODS, DELETE_PERIOD_LENGTH)
+        # The CR must stay until the cluster is gone, so the moment it
+        # disappears AWS no longer knows the cluster.
+        _, deleted = k8s.delete_custom_resource(
+            ref, CLUSTER_DELETE_WAIT_PERIODS, CLUSTER_DELETE_PERIOD_LENGTH,
+        )
         assert deleted
         assert not k8s.get_resource_exists(ref)
-        wait_for_aws_cluster_deleted(redshift_client, name)
         with pytest.raises(redshift_client.exceptions.ClusterNotFoundFault):
             describe_cluster(redshift_client, name)

@@ -15,6 +15,8 @@ spec:
   nodeType: ra3.large
   type: single-node
   publiclyAccessible: false
+  # Redshift stores the window in lower case; the CR must keep this form.
+  preferredMaintenanceWindow: Sun:09:00-Sun:09:30
   clusterSubnetGroupRef:
     from:
       name: $CLUSTER_SUBNET_GROUP_NAME

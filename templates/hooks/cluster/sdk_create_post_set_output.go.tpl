@@ -5,3 +5,4 @@
 	}
 	// CreateCluster reports a KMS key as its ARN; keep the user's form.
 	keepEquivalentKMSKeyIDs(&ko.Spec, &desired.ko.Spec)
+	keepEquivalentMaintenanceWindow(&ko.Spec, &desired.ko.Spec)

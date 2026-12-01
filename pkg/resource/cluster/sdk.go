@@ -722,6 +722,7 @@ func (rm *resourceManager) sdkFind(
 		setObservedSpecFields(ko, observed)
 	}
 	keepEquivalentKMSKeyIDs(&ko.Spec, &r.ko.Spec)
+	keepEquivalentMaintenanceWindow(&ko.Spec, &r.ko.Spec)
 
 	return &resource{ko}, nil
 }
@@ -1409,6 +1410,7 @@ func (rm *resourceManager) sdkCreate(
 	}
 	// CreateCluster reports a KMS key as its ARN; keep the user's form.
 	keepEquivalentKMSKeyIDs(&ko.Spec, &desired.ko.Spec)
+	keepEquivalentMaintenanceWindow(&ko.Spec, &desired.ko.Spec)
 
 	if ko.Spec.DefaultIAMRoleARN != nil || ko.Spec.IAMRoles != nil || ko.Spec.SnapshotScheduleIdentifier != nil || ko.Spec.Tags != nil {
 		msg := "Secondary sync required; resource will be requeued"
@@ -2465,6 +2467,10 @@ func (rm *resourceManager) sdkDelete(
 	defer func() {
 		exit(err)
 	}()
+	if clusterDeleting(r) {
+		return waitWhileDeleting(r)
+	}
+
 	input, err := rm.newDeleteRequestPayload(r)
 	if err != nil {
 		return nil, err
@@ -2478,6 +2484,9 @@ func (rm *resourceManager) sdkDelete(
 	resp, err = rm.sdkapi.DeleteCluster(ctx, input)
 	rm.metrics.RecordAPICall("DELETE", "DeleteCluster", err)
 	err = deleteOptionsHint(r.ko.GetAnnotations(), err)
+	if err == nil {
+		return waitWhileDeleting(r)
+	}
 
 	return nil, err
 }

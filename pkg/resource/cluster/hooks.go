@@ -15,6 +15,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	ackcompare "github.com/aws-controllers-k8s/runtime/pkg/compare"
+	ackcondition "github.com/aws-controllers-k8s/runtime/pkg/condition"
 	ackerr "github.com/aws-controllers-k8s/runtime/pkg/errors"
 	ackrequeue "github.com/aws-controllers-k8s/runtime/pkg/requeue"
 	ackrtlog "github.com/aws-controllers-k8s/runtime/pkg/runtime/log"
@@ -31,6 +33,7 @@ import (
 	svcsdk "github.com/aws/aws-sdk-go-v2/service/redshift"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/redshift/types"
 	smithy "github.com/aws/smithy-go"
+	corev1 "k8s.io/api/core/v1"
 
 	svcapitypes "github.com/aws-controllers-k8s/redshift-controller/apis/v1alpha1"
 )
@@ -50,8 +53,16 @@ const (
 	// leave the state that makes ModifyCluster return InvalidClusterState.
 	requeueAfterSecondaryModify = 15 * time.Second
 
+	// requeueWhileDeleting is how long to wait between checks while a cluster
+	// that DeleteCluster accepted is still shutting down.
+	requeueWhileDeleting = 30 * time.Second
+
 	clusterStatusAvailable = "available"
-	iamRoleApplyInSync     = "in-sync"
+	clusterStatusDeleting  = "deleting"
+	// clusterStatusFinalSnapshot is the state while the final snapshot is
+	// taken during deletion.
+	clusterStatusFinalSnapshot = "final-snapshot"
+	iamRoleApplyInSync         = "in-sync"
 )
 
 // clusterARN returns the ARN of the cluster with the given identifier.
@@ -83,12 +94,13 @@ func parseStatusBool(s string) (value bool, ok bool) {
 func setObservedSpecFields(ko *svcapitypes.Cluster, observed *svcsdktypes.Cluster) {
 	spec := &ko.Spec
 
-	if spec.ClusterParameterGroupName != nil {
-		for _, pg := range observed.ClusterParameterGroups {
-			if pg.ParameterGroupName != nil {
-				spec.ClusterParameterGroupName = pg.ParameterGroupName
-				break
-			}
+	// ClusterParameterGroupName, Port and Type have AWS defaults and are
+	// late-initialized, but Describe returns them in another shape, so the
+	// generated read never sets them. Fill them even when undeclared.
+	for _, pg := range observed.ClusterParameterGroups {
+		if pg.ParameterGroupName != nil {
+			spec.ClusterParameterGroupName = pg.ParameterGroupName
+			break
 		}
 	}
 	if spec.ElasticIP != nil && observed.ElasticIpStatus != nil && observed.ElasticIpStatus.ElasticIp != nil {
@@ -102,15 +114,13 @@ func setObservedSpecFields(ko *svcapitypes.Cluster, observed *svcsdktypes.Cluste
 			spec.HsmConfigurationIdentifier = observed.HsmStatus.HsmConfigurationIdentifier
 		}
 	}
-	if spec.Port != nil && observed.Endpoint != nil && observed.Endpoint.Port != nil {
+	if observed.Endpoint != nil && observed.Endpoint.Port != nil {
 		port := int64(*observed.Endpoint.Port)
 		spec.Port = &port
 	}
-	if spec.Type != nil && observed.NumberOfNodes != nil {
-		if *observed.NumberOfNodes == 1 {
-			spec.Type = aws.String("single-node")
-		} else if *observed.NumberOfNodes > 1 {
-			spec.Type = aws.String("multi-node")
+	if observed.NumberOfNodes != nil {
+		if t := clusterTypeForNodes(int64(*observed.NumberOfNodes)); t != nil {
+			spec.Type = t
 		}
 	}
 	if spec.ManageMasterPassword != nil {
@@ -143,6 +153,32 @@ func observedCluster(clusters []svcsdktypes.Cluster, identifier *string) *svcsdk
 		}
 	}
 	return nil
+}
+
+// clusterTypeForNodes returns the cluster type Redshift reports for a node
+// count, or nil for a count that maps to neither.
+func clusterTypeForNodes(n int64) *string {
+	switch {
+	case n == 1:
+		return aws.String("single-node")
+	case n > 1:
+		return aws.String("multi-node")
+	}
+	return nil
+}
+
+// keepEquivalentMaintenanceWindow keeps the declared preferredMaintenanceWindow
+// when AWS reports the same window in lower case ("Sun:09:00-Sun:09:30" is
+// stored as "sun:09:00-sun:09:30"). Without it the spec is overwritten with
+// the lower-case form, the declared manifest then differs, and every
+// reconcile sends a no-op ModifyCluster.
+func keepEquivalentMaintenanceWindow(latest, desired *svcapitypes.ClusterSpec) {
+	if latest.PreferredMaintenanceWindow == nil || desired.PreferredMaintenanceWindow == nil {
+		return
+	}
+	if strings.EqualFold(*latest.PreferredMaintenanceWindow, *desired.PreferredMaintenanceWindow) {
+		latest.PreferredMaintenanceWindow = aws.String(*desired.PreferredMaintenanceWindow)
+	}
 }
 
 // kmsKeyIDOf returns the key ID part of a KMS key ARN
@@ -206,8 +242,17 @@ func applyResizeCoupling(
 		n := int32(*nodes)
 		input.NumberOfNodes = &n
 	}
-	if desired.Spec.Type != nil {
-		input.ClusterType = desired.Spec.Type
+	clusterType := desired.Spec.Type
+	if clusterType != nil && nodes != nil &&
+		delta.DifferentAt("Spec.NumberOfNodes") && !delta.DifferentAt("Spec.Type") {
+		// Type is late-initialized from the node count, so it can be stale when
+		// the user edits only the node count: derive it from the new count.
+		if t := clusterTypeForNodes(*nodes); t != nil {
+			clusterType = t
+		}
+	}
+	if clusterType != nil {
+		input.ClusterType = clusterType
 	}
 	return nil
 }
@@ -244,6 +289,31 @@ func setDeleteOptions(annotations map[string]string, input *svcsdk.DeleteCluster
 		input.FinalClusterSnapshotRetentionPeriod = &period
 	}
 	return nil
+}
+
+// clusterDeleting reports whether the cluster is already shutting down after
+// an accepted DeleteCluster.
+func clusterDeleting(r *resource) bool {
+	if r.ko.Status.Status == nil {
+		return false
+	}
+	switch *r.ko.Status.Status {
+	case clusterStatusDeleting, clusterStatusFinalSnapshot:
+		return true
+	}
+	return false
+}
+
+// waitWhileDeleting returns the resource marked "being deleted" plus a requeue.
+// DeleteCluster only starts the shutdown, which takes minutes; returning no
+// error would let the runtime drop the finalizer while the cluster still
+// exists, and dependents (subnet group, security group) then fail with
+// "in use". The runtime re-reads each pass and removes the finalizer once
+// DescribeClusters reports the cluster gone.
+func waitWhileDeleting(r *resource) (*resource, error) {
+	msg := "cluster is being deleted"
+	ackcondition.SetSynced(r, corev1.ConditionFalse, &msg, nil)
+	return r, ackrequeue.NeededAfter(errors.New(msg), requeueWhileDeleting)
 }
 
 // deleteOptionsHint adds the delete annotations' names to a DeleteCluster

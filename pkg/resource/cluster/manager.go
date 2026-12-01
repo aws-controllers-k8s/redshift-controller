@@ -50,7 +50,7 @@ var (
 // +kubebuilder:rbac:groups=redshift.services.k8s.aws,resources=clusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=redshift.services.k8s.aws,resources=clusters/status,verbs=get;update;patch
 
-var lateInitializeFieldNames = []string{"AllowVersionUpgrade", "AutomatedSnapshotRetentionPeriod", "AvailabilityZone", "ClusterSubnetGroupName", "DBName", "DefaultIAMRoleARN", "Encrypted", "EnhancedVPCRouting", "IPAddressType", "KMSKeyID", "MaintenanceTrackName", "ManualSnapshotRetentionPeriod", "MasterPasswordSecretKMSKeyID", "NumberOfNodes", "PreferredMaintenanceWindow", "PubliclyAccessible", "Version", "VPCSecurityGroupIDs"}
+var lateInitializeFieldNames = []string{"AllowVersionUpgrade", "AutomatedSnapshotRetentionPeriod", "AvailabilityZone", "ClusterParameterGroupName", "ClusterSubnetGroupName", "DBName", "DefaultIAMRoleARN", "Encrypted", "EnhancedVPCRouting", "IPAddressType", "KMSKeyID", "MaintenanceTrackName", "ManualSnapshotRetentionPeriod", "MasterPasswordSecretKMSKeyID", "NumberOfNodes", "Port", "PreferredMaintenanceWindow", "PubliclyAccessible", "Type", "Version", "VPCSecurityGroupIDs"}
 
 // resourceManager is responsible for providing a consistent way to perform
 // CRUD operations in a backend AWS service API for Book custom resources.
@@ -271,6 +271,9 @@ func (rm *resourceManager) lateInitializeFromReadOneOutput(
 	if observedKo.Spec.AvailabilityZone != nil && latestKo.Spec.AvailabilityZone == nil {
 		latestKo.Spec.AvailabilityZone = observedKo.Spec.AvailabilityZone
 	}
+	if observedKo.Spec.ClusterParameterGroupName != nil && latestKo.Spec.ClusterParameterGroupName == nil {
+		latestKo.Spec.ClusterParameterGroupName = observedKo.Spec.ClusterParameterGroupName
+	}
 	if observedKo.Spec.ClusterSubnetGroupName != nil && latestKo.Spec.ClusterSubnetGroupName == nil {
 		latestKo.Spec.ClusterSubnetGroupName = observedKo.Spec.ClusterSubnetGroupName
 	}
@@ -304,11 +307,17 @@ func (rm *resourceManager) lateInitializeFromReadOneOutput(
 	if observedKo.Spec.NumberOfNodes != nil && latestKo.Spec.NumberOfNodes == nil {
 		latestKo.Spec.NumberOfNodes = observedKo.Spec.NumberOfNodes
 	}
+	if observedKo.Spec.Port != nil && latestKo.Spec.Port == nil {
+		latestKo.Spec.Port = observedKo.Spec.Port
+	}
 	if observedKo.Spec.PreferredMaintenanceWindow != nil && latestKo.Spec.PreferredMaintenanceWindow == nil {
 		latestKo.Spec.PreferredMaintenanceWindow = observedKo.Spec.PreferredMaintenanceWindow
 	}
 	if observedKo.Spec.PubliclyAccessible != nil && latestKo.Spec.PubliclyAccessible == nil {
 		latestKo.Spec.PubliclyAccessible = observedKo.Spec.PubliclyAccessible
+	}
+	if observedKo.Spec.Type != nil && latestKo.Spec.Type == nil {
+		latestKo.Spec.Type = observedKo.Spec.Type
 	}
 	if observedKo.Spec.Version != nil && latestKo.Spec.Version == nil {
 		latestKo.Spec.Version = observedKo.Spec.Version
