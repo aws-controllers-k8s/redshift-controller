@@ -996,3 +996,91 @@ func TestSDKFindKeepsDeclaredMaintenanceWindow(t *testing.T) {
 		t.Errorf("spec.preferredMaintenanceWindow = %q, want the declared form", got)
 	}
 }
+
+func TestPubliclyAccessibleNeedsOwnCall(t *testing.T) {
+	id := aws.String("my-cluster")
+	for _, tc := range []struct {
+		name  string
+		input *svcsdk.ModifyClusterInput
+		want  bool
+	}{
+		{"alone", &svcsdk.ModifyClusterInput{ClusterIdentifier: id, PubliclyAccessible: aws.Bool(true)}, false},
+		{"with another change", &svcsdk.ModifyClusterInput{ClusterIdentifier: id, PubliclyAccessible: aws.Bool(true), EnhancedVpcRouting: aws.Bool(true)}, true},
+		{"not requested", &svcsdk.ModifyClusterInput{ClusterIdentifier: id, EnhancedVpcRouting: aws.Bool(true)}, false},
+		{"empty", &svcsdk.ModifyClusterInput{ClusterIdentifier: id}, false},
+	} {
+		if got := publiclyAccessibleNeedsOwnCall(tc.input); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func updatePair(mutate func(*svcapitypes.Cluster)) (desired, latest *resource) {
+	d := newCluster(mutate)
+	l := newCluster(func(c *svcapitypes.Cluster) {
+		c.Status.Status = aws.String("available")
+		c.Spec.PubliclyAccessible = aws.Bool(false)
+		c.Spec.EnhancedVPCRouting = aws.Bool(false)
+	})
+	return resourceOf(d), resourceOf(l)
+}
+
+const modifyClusterAvailable = `<Cluster><ClusterIdentifier>my-cluster</ClusterIdentifier><ClusterStatus>modifying</ClusterStatus></Cluster>`
+
+// ModifyCluster rejects PubliclyAccessible combined with other changes, so it
+// goes out alone and the rest waits for the next pass.
+func TestSDKUpdateSendsPubliclyAccessibleAlone(t *testing.T) {
+	rm, ft := newFakeManager(map[string]string{"ModifyCluster": responseXML("ModifyCluster", modifyClusterAvailable)})
+	desired, latest := updatePair(func(c *svcapitypes.Cluster) {
+		c.Spec.PubliclyAccessible = aws.Bool(true)
+		c.Spec.EnhancedVPCRouting = aws.Bool(true)
+	})
+	_, err := rm.sdkUpdate(context.Background(), desired, latest, deltaWith("Spec.PubliclyAccessible", "Spec.EnhancedVPCRouting"))
+	if !isRequeue(err) {
+		t.Fatalf("err = %v, want a requeue", err)
+	}
+	if got := ft.actions(); !reflect.DeepEqual(got, []string{"ModifyCluster"}) {
+		t.Fatalf("calls: %v", got)
+	}
+	if c := ft.calls[0]; c.Get("PubliclyAccessible") != "true" || c.Get("EnhancedVpcRouting") != "" {
+		t.Fatalf("request must carry only PubliclyAccessible: %v", c)
+	}
+}
+
+func TestSDKUpdatePubliclyAccessibleOnlyIsNotSplit(t *testing.T) {
+	rm, ft := newFakeManager(map[string]string{"ModifyCluster": responseXML("ModifyCluster", modifyClusterAvailable)})
+	desired, latest := updatePair(func(c *svcapitypes.Cluster) {
+		c.Spec.PubliclyAccessible = aws.Bool(true)
+		c.Spec.EnhancedVPCRouting = aws.Bool(false)
+	})
+	if _, err := rm.sdkUpdate(context.Background(), desired, latest, deltaWith("Spec.PubliclyAccessible")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(ft.calls) != 1 || ft.calls[0].Get("PubliclyAccessible") != "true" {
+		t.Fatalf("calls: %v", ft.calls)
+	}
+}
+
+// CreateCluster's response has no snapshot schedule; the setter must not
+// overwrite the declared one with nil.
+func TestSDKCreateKeepsDeclaredSnapshotSchedule(t *testing.T) {
+	rm, _ := newFakeManager(map[string]string{
+		"CreateCluster": responseXML("CreateCluster", `<Cluster><ClusterIdentifier>my-cluster</ClusterIdentifier></Cluster>`),
+	})
+	desired := newCluster(func(c *svcapitypes.Cluster) {
+		c.Spec.NodeType = aws.String("ra3.large")
+		c.Spec.MasterUsername = aws.String("admin")
+		c.Spec.SnapshotScheduleIdentifier = aws.String("my-schedule")
+	})
+	created, err := rm.sdkCreate(context.Background(), resourceOf(desired))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(created.ko.Spec.SnapshotScheduleIdentifier); got != "my-schedule" {
+		t.Errorf("spec.snapshotScheduleIdentifier = %q, want the declared value", got)
+	}
+	// The custom-sync fields still need an update pass after create.
+	if c := ackcondition.Synced(created); c == nil || c.Status != corev1.ConditionFalse {
+		t.Errorf("Synced condition = %+v, want False so the schedule is applied", c)
+	}
+}

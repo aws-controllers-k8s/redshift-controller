@@ -16,13 +16,20 @@ ignore:
       - SnapshotSchedule
       - UsageLimit
   field_paths:
+    # The SDK documents AdditionalInfo as "Reserved".
     - CreateClusterInput.AdditionalInfo
+    # Retired: the SDK says it sets nothing, Redshift decides on its own whether
+    # to use AQUA.
     - CreateClusterInput.AquaConfigurationStatus
+    - Cluster.AquaConfiguration
+    # Cluster security groups only apply to clusters outside a VPC; VPC clusters
+    # use vpcSecurityGroupIDs. The ClusterSecurityGroup resource is ignored too.
     - CreateClusterInput.ClusterSecurityGroups
     - ModifyClusterInput.ClusterSecurityGroups
-    - ModifyClusterInput.NewClusterIdentifier
     - Cluster.ClusterSecurityGroups
-    - Cluster.AquaConfiguration
+    # spec.identifier is the primary key every read uses and is immutable. A
+    # rename through ModifyCluster would make the next read return NotFound.
+    - ModifyClusterInput.NewClusterIdentifier
 resources:
   Cluster:
     renames:
@@ -236,6 +243,12 @@ resources:
           path: Status.ACKResourceMetadata.ARN
       SnapshotScheduleIdentifier:
         custom_sync: {}
+        # CreateCluster's response doesn't return the schedule, so its setter
+        # would overwrite the declared value with nil. Keep the declared value;
+        # the update path then applies it with ModifyClusterSnapshotSchedule.
+        set:
+          - method: Create
+            ignore: true
       Tags:
         custom_sync: {}
     hooks:

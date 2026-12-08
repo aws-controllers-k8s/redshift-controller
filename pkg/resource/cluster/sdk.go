@@ -1341,11 +1341,6 @@ func (rm *resourceManager) sdkCreate(
 	} else {
 		ko.Status.RestoreStatus = nil
 	}
-	if resp.Cluster.SnapshotScheduleIdentifier != nil {
-		ko.Spec.SnapshotScheduleIdentifier = resp.Cluster.SnapshotScheduleIdentifier
-	} else {
-		ko.Spec.SnapshotScheduleIdentifier = nil
-	}
 	if resp.Cluster.SnapshotScheduleState != "" {
 		ko.Status.SnapshotScheduleState = aws.String(string(resp.Cluster.SnapshotScheduleState))
 	} else {
@@ -1642,6 +1637,9 @@ func (rm *resourceManager) sdkUpdate(
 	}
 	if err = applyResizeCoupling(input, desired.ko, latest.ko, delta); err != nil {
 		return nil, err
+	}
+	if publiclyAccessibleNeedsOwnCall(input) {
+		return nil, rm.modifyPubliclyAccessibleAlone(ctx, input)
 	}
 	// updatedDesired exists because Cluster has custom_sync fields. A delta
 	// that only flags a nil-vs-assigned late-initialized field (AvailabilityZone)

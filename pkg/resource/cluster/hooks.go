@@ -155,6 +155,37 @@ func observedCluster(clusters []svcsdktypes.Cluster, identifier *string) *svcsdk
 	return nil
 }
 
+// publiclyAccessibleNeedsOwnCall reports whether the request carries
+// PubliclyAccessible together with other changes: ModifyCluster rejects that
+// combination with InvalidParameterCombination (seen in a live test).
+func publiclyAccessibleNeedsOwnCall(input *svcsdk.ModifyClusterInput) bool {
+	if input.PubliclyAccessible == nil {
+		return false
+	}
+	rest := *input
+	rest.PubliclyAccessible = nil
+	return !modifyClusterInputIsEmpty(&rest)
+}
+
+// modifyPubliclyAccessibleAlone sends PubliclyAccessible in its own
+// ModifyCluster call and requeues; the remaining changes go out on a later pass
+// once the cluster is available again.
+func (rm *resourceManager) modifyPubliclyAccessibleAlone(
+	ctx context.Context,
+	input *svcsdk.ModifyClusterInput,
+) error {
+	own := &svcsdk.ModifyClusterInput{
+		ClusterIdentifier:  input.ClusterIdentifier,
+		PubliclyAccessible: input.PubliclyAccessible,
+	}
+	_, err := rm.sdkapi.ModifyCluster(ctx, own)
+	rm.metrics.RecordAPICall("UPDATE", "ModifyCluster", err)
+	if err != nil {
+		return err
+	}
+	return requeueAfterModify("publiclyAccessible")
+}
+
 // clusterTypeForNodes returns the cluster type Redshift reports for a node
 // count, or nil for a count that maps to neither.
 func clusterTypeForNodes(n int64) *string {

@@ -186,6 +186,13 @@ type ClusterSpec struct {
 	//    * Must be unique for all clusters within an Amazon Web Services account.
 	//
 	// Example: myexamplecluster
+	//
+	// ACK reads the cluster by this identifier and spec.identifier is
+	// immutable; renaming the cluster outside ACK (for example in the
+	// console or with ModifyCluster NewClusterIdentifier) is not
+	// supported. ACK then reads NotFound for the old identifier and,
+	// unless the resource is adopted or read-only, creates a new cluster
+	// with it.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable once set"
 	// +kubebuilder:validation:Required
 	Identifier *string `json:"identifier"`
