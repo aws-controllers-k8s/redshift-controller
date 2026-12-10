@@ -1,0 +1,25 @@
+apiVersion: redshift.services.k8s.aws/v1alpha1
+kind: Cluster
+metadata:
+  name: $CLUSTER_NAME
+  annotations:
+    # Without this the DeleteCluster call needs a final snapshot identifier.
+    redshift.services.k8s.aws/skip-final-snapshot: "true"
+spec:
+  identifier: $CLUSTER_NAME
+  masterUsername: ackadmin
+  masterUserPassword:
+    namespace: default
+    name: $PASSWORD_SECRET_NAME
+    key: password
+  nodeType: ra3.large
+  type: single-node
+  publiclyAccessible: false
+  # Redshift stores the window in lower case; the CR must keep this form.
+  preferredMaintenanceWindow: Sun:09:00-Sun:09:30
+  clusterSubnetGroupRef:
+    from:
+      name: $CLUSTER_SUBNET_GROUP_NAME
+  tags:
+  - key: "environment"
+    value: "test"
