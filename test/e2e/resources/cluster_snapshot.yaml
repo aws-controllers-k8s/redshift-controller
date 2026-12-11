@@ -1,0 +1,13 @@
+apiVersion: redshift.services.k8s.aws/v1alpha1
+kind: ClusterSnapshot
+metadata:
+  name: $SNAPSHOT_NAME
+spec:
+  identifier: $SNAPSHOT_NAME
+  clusterIdentifierRef:
+    from:
+      name: $CLUSTER_NAME
+  manualSnapshotRetentionPeriod: $RETENTION_PERIOD
+  tags:
+  - key: "environment"
+    value: "test"

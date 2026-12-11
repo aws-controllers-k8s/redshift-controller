@@ -102,6 +102,7 @@ rules:
   resources:
   - clusterparametergroups
   - clusters
+  - clustersnapshots
   - clustersubnetgroups
   verbs:
   - create
@@ -116,6 +117,7 @@ rules:
   resources:
   - clusterparametergroups/status
   - clusters/status
+  - clustersnapshots/status
   - clustersubnetgroups/status
   verbs:
   - get

@@ -18,6 +18,7 @@ rules:
   resources:
   - clusters
   - clusterparametergroups
+  - clustersnapshots
   - clustersubnetgroups
   verbs:
   - get

@@ -707,41 +707,43 @@ type ServerlessIdentifier struct {
 
 // Describes a snapshot.
 type Snapshot struct {
-	ActualIncrementalBackupSizeInMegaBytes *float64     `json:"actualIncrementalBackupSizeInMegaBytes,omitempty"`
-	AvailabilityZone                       *string      `json:"availabilityZone,omitempty"`
-	BackupProgressInMegaBytes              *float64     `json:"backupProgressInMegaBytes,omitempty"`
-	ClusterCreateTime                      *metav1.Time `json:"clusterCreateTime,omitempty"`
-	ClusterIdentifier                      *string      `json:"clusterIdentifier,omitempty"`
-	ClusterVersion                         *string      `json:"clusterVersion,omitempty"`
-	CurrentBackupRateInMegaBytesPerSecond  *float64     `json:"currentBackupRateInMegaBytesPerSecond,omitempty"`
-	DBName                                 *string      `json:"dbName,omitempty"`
-	ElapsedTimeInSeconds                   *int64       `json:"elapsedTimeInSeconds,omitempty"`
-	Encrypted                              *bool        `json:"encrypted,omitempty"`
-	EncryptedWithHSM                       *bool        `json:"encryptedWithHSM,omitempty"`
-	EngineFullVersion                      *string      `json:"engineFullVersion,omitempty"`
-	EnhancedVPCRouting                     *bool        `json:"enhancedVPCRouting,omitempty"`
-	EstimatedSecondsToCompletion           *int64       `json:"estimatedSecondsToCompletion,omitempty"`
-	KMSKeyID                               *string      `json:"kmsKeyID,omitempty"`
-	MaintenanceTrackName                   *string      `json:"maintenanceTrackName,omitempty"`
-	ManualSnapshotRemainingDays            *int64       `json:"manualSnapshotRemainingDays,omitempty"`
-	ManualSnapshotRetentionPeriod          *int64       `json:"manualSnapshotRetentionPeriod,omitempty"`
-	MasterPasswordSecretARN                *string      `json:"masterPasswordSecretARN,omitempty"`
-	MasterPasswordSecretKMSKeyID           *string      `json:"masterPasswordSecretKMSKeyID,omitempty"`
-	MasterUsername                         *string      `json:"masterUsername,omitempty"`
-	NodeType                               *string      `json:"nodeType,omitempty"`
-	NumberOfNodes                          *int64       `json:"numberOfNodes,omitempty"`
-	OwnerAccount                           *string      `json:"ownerAccount,omitempty"`
-	Port                                   *int64       `json:"port,omitempty"`
-	SnapshotARN                            *string      `json:"snapshotARN,omitempty"`
-	SnapshotCreateTime                     *metav1.Time `json:"snapshotCreateTime,omitempty"`
-	SnapshotIdentifier                     *string      `json:"snapshotIdentifier,omitempty"`
-	SnapshotRetentionStartTime             *metav1.Time `json:"snapshotRetentionStartTime,omitempty"`
-	SnapshotType                           *string      `json:"snapshotType,omitempty"`
-	SourceRegion                           *string      `json:"sourceRegion,omitempty"`
-	Status                                 *string      `json:"status,omitempty"`
-	Tags                                   []*Tag       `json:"tags,omitempty"`
-	TotalBackupSizeInMegaBytes             *float64     `json:"totalBackupSizeInMegaBytes,omitempty"`
-	VPCID                                  *string      `json:"vpcID,omitempty"`
+	AccountsWithRestoreAccess              []*AccountWithRestoreAccess `json:"accountsWithRestoreAccess,omitempty"`
+	ActualIncrementalBackupSizeInMegaBytes *float64                    `json:"actualIncrementalBackupSizeInMegaBytes,omitempty"`
+	AvailabilityZone                       *string                     `json:"availabilityZone,omitempty"`
+	BackupProgressInMegaBytes              *float64                    `json:"backupProgressInMegaBytes,omitempty"`
+	ClusterCreateTime                      *metav1.Time                `json:"clusterCreateTime,omitempty"`
+	ClusterIdentifier                      *string                     `json:"clusterIdentifier,omitempty"`
+	ClusterVersion                         *string                     `json:"clusterVersion,omitempty"`
+	CurrentBackupRateInMegaBytesPerSecond  *float64                    `json:"currentBackupRateInMegaBytesPerSecond,omitempty"`
+	DBName                                 *string                     `json:"dbName,omitempty"`
+	ElapsedTimeInSeconds                   *int64                      `json:"elapsedTimeInSeconds,omitempty"`
+	Encrypted                              *bool                       `json:"encrypted,omitempty"`
+	EncryptedWithHSM                       *bool                       `json:"encryptedWithHSM,omitempty"`
+	EngineFullVersion                      *string                     `json:"engineFullVersion,omitempty"`
+	EnhancedVPCRouting                     *bool                       `json:"enhancedVPCRouting,omitempty"`
+	EstimatedSecondsToCompletion           *int64                      `json:"estimatedSecondsToCompletion,omitempty"`
+	KMSKeyID                               *string                     `json:"kmsKeyID,omitempty"`
+	MaintenanceTrackName                   *string                     `json:"maintenanceTrackName,omitempty"`
+	ManualSnapshotRemainingDays            *int64                      `json:"manualSnapshotRemainingDays,omitempty"`
+	ManualSnapshotRetentionPeriod          *int64                      `json:"manualSnapshotRetentionPeriod,omitempty"`
+	MasterPasswordSecretARN                *string                     `json:"masterPasswordSecretARN,omitempty"`
+	MasterPasswordSecretKMSKeyID           *string                     `json:"masterPasswordSecretKMSKeyID,omitempty"`
+	MasterUsername                         *string                     `json:"masterUsername,omitempty"`
+	NodeType                               *string                     `json:"nodeType,omitempty"`
+	NumberOfNodes                          *int64                      `json:"numberOfNodes,omitempty"`
+	OwnerAccount                           *string                     `json:"ownerAccount,omitempty"`
+	Port                                   *int64                      `json:"port,omitempty"`
+	RestorableNodeTypes                    []*string                   `json:"restorableNodeTypes,omitempty"`
+	SnapshotARN                            *string                     `json:"snapshotARN,omitempty"`
+	SnapshotCreateTime                     *metav1.Time                `json:"snapshotCreateTime,omitempty"`
+	SnapshotIdentifier                     *string                     `json:"snapshotIdentifier,omitempty"`
+	SnapshotRetentionStartTime             *metav1.Time                `json:"snapshotRetentionStartTime,omitempty"`
+	SnapshotType                           *string                     `json:"snapshotType,omitempty"`
+	SourceRegion                           *string                     `json:"sourceRegion,omitempty"`
+	Status                                 *string                     `json:"status,omitempty"`
+	Tags                                   []*Tag                      `json:"tags,omitempty"`
+	TotalBackupSizeInMegaBytes             *float64                    `json:"totalBackupSizeInMegaBytes,omitempty"`
+	VPCID                                  *string                     `json:"vpcID,omitempty"`
 }
 
 // The snapshot copy grant that grants Amazon Redshift permission to encrypt
@@ -772,6 +774,12 @@ type SnapshotSchedule struct {
 	ScheduleDescription    *string `json:"scheduleDescription,omitempty"`
 	ScheduleIdentifier     *string `json:"scheduleIdentifier,omitempty"`
 	Tags                   []*Tag  `json:"tags,omitempty"`
+}
+
+// Describes a sorting entity
+type SnapshotSortingEntity struct {
+	Attribute *string `json:"attribute,omitempty"`
+	SortOrder *string `json:"sortOrder,omitempty"`
 }
 
 // Describes a subnet.
