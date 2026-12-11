@@ -46,6 +46,7 @@ import (
 
 	_ "github.com/aws-controllers-k8s/redshift-controller/pkg/resource/cluster"
 	_ "github.com/aws-controllers-k8s/redshift-controller/pkg/resource/cluster_parameter_group"
+	_ "github.com/aws-controllers-k8s/redshift-controller/pkg/resource/cluster_snapshot"
 	_ "github.com/aws-controllers-k8s/redshift-controller/pkg/resource/cluster_subnet_group"
 
 	"github.com/aws-controllers-k8s/redshift-controller/pkg/version"

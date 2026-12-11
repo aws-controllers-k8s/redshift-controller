@@ -152,6 +152,7 @@ reconcile:
   resources:
     - Cluster
     - ClusterParameterGroup
+    - ClusterSnapshot
     - ClusterSubnetGroup
 
 serviceAccount:

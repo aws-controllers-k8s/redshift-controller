@@ -1,0 +1,371 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: clustersnapshots.redshift.services.k8s.aws
+spec:
+  group: redshift.services.k8s.aws
+  names:
+    kind: ClusterSnapshot
+    listKind: ClusterSnapshotList
+    plural: clustersnapshots
+    singular: clustersnapshot
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.status
+      name: STATUS
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="ACK.ResourceSynced")].status
+      name: Synced
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ClusterSnapshot is the Schema for the ClusterSnapshots API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ClusterSnapshotSpec defines the desired state of ClusterSnapshot.
+            properties:
+              clusterIdentifier:
+                description: The cluster identifier for which you want a snapshot.
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+              clusterIdentifierRef:
+                description: "AWSResourceReferenceWrapper provides a wrapper around
+                  *AWSResourceReference\ntype to provide more user friendly syntax
+                  for references using 'from' field\nEx:\nAPIIDRef:\n\n\tfrom:\n\t
+                  \ name: my-api"
+                properties:
+                  from:
+                    description: |-
+                      AWSResourceReference provides all the values necessary to reference another
+                      k8s resource for finding the identifier(Id/ARN/Name)
+                    properties:
+                      name:
+                        type: string
+                      namespace:
+                        type: string
+                    type: object
+                type: object
+              identifier:
+                description: |-
+                  A unique identifier for the snapshot that you are requesting. This identifier
+                  must be unique for all snapshots within the Amazon Web Services account.
+
+                  Constraints:
+
+                     * Cannot be null, empty, or blank
+
+                     * Must contain from 1 to 255 alphanumeric characters or hyphens
+
+                     * First character must be a letter
+
+                     * Cannot end with a hyphen or contain two consecutive hyphens
+
+                  Example: my-snapshot-id
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+              manualSnapshotRetentionPeriod:
+                description: |-
+                  The number of days that a manual snapshot is retained. If the value is -1,
+                  the manual snapshot is retained indefinitely.
+
+                  The value must be either -1 or an integer between 1 and 3,653.
+
+                  The default value is -1.
+                format: int64
+                type: integer
+              tags:
+                description: A list of tag instances.
+                items:
+                  description: A tag consisting of a name/value pair for a resource.
+                  properties:
+                    key:
+                      type: string
+                    value:
+                      type: string
+                  type: object
+                type: array
+            required:
+            - identifier
+            type: object
+          status:
+            description: ClusterSnapshotStatus defines the observed state of ClusterSnapshot
+            properties:
+              accountsWithRestoreAccess:
+                description: |-
+                  A list of the Amazon Web Services accounts authorized to restore the snapshot.
+                  Returns null if no accounts are authorized. Visible only to the snapshot
+                  owner.
+                items:
+                  description: Describes an Amazon Web Services account authorized
+                    to restore a snapshot.
+                  properties:
+                    accountAlias:
+                      type: string
+                    accountID:
+                      type: string
+                  type: object
+                type: array
+              ackResourceMetadata:
+                description: |-
+                  All CRs managed by ACK have a common `Status.ACKResourceMetadata` member
+                  that is used to contain resource sync state, account ownership,
+                  constructed ARN for the resource
+                properties:
+                  arn:
+                    description: |-
+                      ARN is the Amazon Resource Name for the resource. This is a
+                      globally-unique identifier and is set only by the ACK service controller
+                      once the controller has orchestrated the creation of the resource OR
+                      when it has verified that an "adopted" resource (a resource where the
+                      ARN annotation was set by the Kubernetes user on the CR) exists and
+                      matches the supplied CR's Spec field values.
+                      https://github.com/aws/aws-controllers-k8s/issues/270
+                    type: string
+                  ownerAccountID:
+                    description: |-
+                      OwnerAccountID is the AWS Account ID of the account that owns the
+                      backend AWS service API resource.
+                    type: string
+                  partition:
+                    description: Partition is the AWS partition in which the resource
+                      exists or will exist
+                    type: string
+                  region:
+                    description: Region is the AWS region in which the resource exists
+                      or will exist.
+                    type: string
+                required:
+                - ownerAccountID
+                - region
+                type: object
+              actualIncrementalBackupSizeInMegaBytes:
+                description: The size of the incremental backup.
+                type: number
+              availabilityZone:
+                description: The Availability Zone in which the cluster was created.
+                type: string
+              backupProgressInMegaBytes:
+                description: The number of megabytes that have been transferred to
+                  the snapshot backup.
+                type: number
+              clusterCreateTime:
+                description: The time (UTC) when the cluster was originally created.
+                format: date-time
+                type: string
+              clusterVersion:
+                description: The version ID of the Amazon Redshift engine that is
+                  running on the cluster.
+                type: string
+              conditions:
+                description: |-
+                  All CRs managed by ACK have a common `Status.Conditions` member that
+                  contains a collection of `ackv1alpha1.Condition` objects that describe
+                  the various terminal states of the CR and its backend AWS service API
+                  resource
+                items:
+                  description: |-
+                    Condition is the common struct used by all CRDs managed by ACK service
+                    controllers to indicate terminal states  of the CR and its backend AWS
+                    service API resource
+                  properties:
+                    lastTransitionTime:
+                      description: Last time the condition transitioned from one status
+                        to another.
+                      format: date-time
+                      type: string
+                    message:
+                      description: A human readable message indicating details about
+                        the transition.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration
+                        is 9, the condition is out of date with respect to the current state of the instance.
+                      format: int64
+                      type: integer
+                    reason:
+                      description: The reason for the condition's last transition.
+                      type: string
+                    status:
+                      description: Status of the condition, one of True, False, Unknown.
+                      type: string
+                    type:
+                      description: Type is the type of the Condition
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+              createTime:
+                description: |-
+                  The time (in UTC format) when Amazon Redshift began the snapshot. A snapshot
+                  contains a copy of the cluster data as of this exact time.
+                format: date-time
+                type: string
+              currentBackupRateInMegaBytesPerSecond:
+                description: |-
+                  The number of megabytes per second being transferred to the snapshot backup.
+                  Returns 0 for a completed backup.
+                type: number
+              dbName:
+                description: The name of the database that was created when the cluster
+                  was created.
+                type: string
+              elapsedTimeInSeconds:
+                description: |-
+                  The amount of time an in-progress snapshot backup has been running, or the
+                  amount of time it took a completed backup to finish.
+                format: int64
+                type: integer
+              encrypted:
+                description: If true, the data in the snapshot is encrypted at rest.
+                type: boolean
+              encryptedWithHSM:
+                description: |-
+                  A boolean that indicates whether the snapshot data is encrypted using the
+                  HSM keys of the source cluster. true indicates that the data is encrypted
+                  using HSM keys.
+                type: boolean
+              engineFullVersion:
+                description: |-
+                  The cluster version of the cluster used to create the snapshot. For example,
+                  1.0.15503.
+                type: string
+              enhancedVPCRouting:
+                description: |-
+                  An option that specifies whether to create the cluster with enhanced VPC
+                  routing enabled. To create a cluster that uses enhanced VPC routing, the
+                  cluster must be in a VPC. For more information, see Enhanced VPC Routing
+                  (https://docs.aws.amazon.com/redshift/latest/mgmt/enhanced-vpc-routing.html)
+                  in the Amazon Redshift Cluster Management Guide.
+
+                  If this option is true, enhanced VPC routing is enabled.
+
+                  Default: false
+                type: boolean
+              estimatedSecondsToCompletion:
+                description: |-
+                  The estimate of the time remaining before the snapshot backup will complete.
+                  Returns 0 for a completed backup.
+                format: int64
+                type: integer
+              kmsKeyID:
+                description: |-
+                  The Key Management Service (KMS) key ID of the encryption key that was used
+                  to encrypt data in the cluster from which the snapshot was taken.
+                type: string
+              maintenanceTrackName:
+                description: The name of the maintenance track for the snapshot.
+                type: string
+              manualSnapshotRemainingDays:
+                description: The number of days until a manual snapshot will pass
+                  its retention period.
+                format: int64
+                type: integer
+              masterPasswordSecretARN:
+                description: The Amazon Resource Name (ARN) for the cluster's admin
+                  user credentials secret.
+                type: string
+              masterPasswordSecretKMSKeyID:
+                description: |-
+                  The ID of the Key Management Service (KMS) key used to encrypt and store
+                  the cluster's admin credentials secret.
+                type: string
+              masterUsername:
+                description: The admin user name for the cluster.
+                type: string
+              nodeType:
+                description: The node type of the nodes in the cluster.
+                type: string
+              numberOfNodes:
+                description: The number of nodes in the cluster.
+                format: int64
+                type: integer
+              ownerAccount:
+                description: |-
+                  For manual snapshots, the Amazon Web Services account used to create or copy
+                  the snapshot. For automatic snapshots, the owner of the cluster. The owner
+                  can perform all snapshot actions, such as sharing a manual snapshot.
+                type: string
+              port:
+                description: The port that the cluster is listening on.
+                format: int64
+                type: integer
+              restorableNodeTypes:
+                description: The list of node types that this cluster snapshot is
+                  able to restore into.
+                items:
+                  type: string
+                type: array
+              retentionStartTime:
+                description: A timestamp representing the start of the retention period
+                  for the snapshot.
+                format: date-time
+                type: string
+              sourceRegion:
+                description: The source region from which the snapshot was copied.
+                type: string
+              status:
+                description: |-
+                  The snapshot status. The value of the status depends on the API operation
+                  used:
+
+                     * CreateClusterSnapshot and CopyClusterSnapshot returns status as "creating".
+
+                     * DescribeClusterSnapshots returns status as "creating", "available",
+                     "final snapshot", or "failed".
+
+                     * DeleteClusterSnapshot returns status as "deleted".
+                type: string
+              totalBackupSizeInMegaBytes:
+                description: |-
+                  The size of the complete set of backup data that would be used to restore
+                  the cluster.
+                type: number
+              type:
+                description: |-
+                  The snapshot type. Snapshots created using CreateClusterSnapshot and CopyClusterSnapshot
+                  are of type "manual".
+                type: string
+              vpcID:
+                description: |-
+                  The VPC identifier of the cluster if the snapshot is from a cluster in a
+                  VPC. Otherwise, this field is not in the output.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
